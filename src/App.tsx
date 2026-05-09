@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { loadCatalog, type CatalogLoadState } from "./api/catalogClient";
 import { tauriCatalogCache } from "./api/tauriCatalogCache";
+import { loadSettings, saveSettings } from "./api/tauriSettings";
 import {
   createInitialEvidenceSelection,
   cycleEvidenceState,
@@ -10,6 +11,7 @@ import {
   shouldResetOnDifficultyChange,
 } from "./domain/evidenceSolver";
 import { calculatePrestige } from "./domain/prestige";
+import { defaultSettings, settingsReducer, type SettingsAction } from "./domain/settings";
 import type {
   Catalog,
   CatalogCursedItem,
@@ -19,10 +21,39 @@ import type {
   EvidenceSelection,
   EvidenceSlug,
   EvidenceState,
+  Settings,
 } from "./domain/types";
+import {
+  closeCurrentNativeWindow,
+  getNativeWindowRoute,
+  openCursedItemWindow,
+  openGhostWindow,
+  openPrestigeWindow,
+  openSettingsWindow,
+  subscribeNativeWindowRequests,
+  type NativeWindowRoute,
+} from "./windows/nativeWindows";
 import "./App.css";
 
+const APP_NAME = "PhasmaHelper";
 const APP_VERSION = "0.1.0";
+
+const getWindowTitle = (route: NativeWindowRoute | null) => {
+  if (route === null) {
+    return APP_NAME;
+  }
+
+  switch (route.kind) {
+    case "ghost":
+      return `Ghost Details | ${APP_NAME}`;
+    case "cursed-item":
+      return `Cursed Item | ${APP_NAME}`;
+    case "prestige":
+      return `Prestige Calculator | ${APP_NAME}`;
+    case "settings":
+      return `Settings | ${APP_NAME}`;
+  }
+};
 
 const difficulties: Array<{
   id: Difficulty;
@@ -81,6 +112,13 @@ function App() {
   const [selectedGhost, setSelectedGhost] = useState<CatalogGhost | null>(null);
   const [selectedCursedItem, setSelectedCursedItem] = useState<CatalogCursedItem | null>(null);
   const [isPrestigeOpen, setIsPrestigeOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settings, dispatchSettings] = useReducer(settingsReducer, defaultSettings);
+  const [settingsStatus, setSettingsStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [nativeRoute, setNativeRoute] = useState<NativeWindowRoute | null>(() =>
+    getNativeWindowRoute(),
+  );
+  const didLoadSettings = useRef(false);
 
   const reloadCatalog = useCallback(async () => {
     setIsLoading(true);
@@ -95,6 +133,99 @@ function App() {
   useEffect(() => {
     void reloadCatalog();
   }, [reloadCatalog]);
+
+  useEffect(() => {
+    let isActive = true;
+
+    const loadPersistedSettings = async () => {
+      const nextSettings = await loadSettings();
+      if (!isActive) {
+        return;
+      }
+      dispatchSettings({ type: "replace", settings: nextSettings });
+      didLoadSettings.current = true;
+      setSettingsStatus("ready");
+    };
+
+    void loadPersistedSettings();
+
+    return () => {
+      isActive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!didLoadSettings.current) {
+      return;
+    }
+
+    const savePersistedSettings = async () => {
+      try {
+        await saveSettings(settings);
+        setSettingsStatus("ready");
+      } catch {
+        setSettingsStatus("error");
+      }
+    };
+
+    void savePersistedSettings();
+  }, [settings]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    const applyTheme = () => {
+      const resolvedTheme =
+        settings.appearance === "system"
+          ? media.matches
+            ? "light"
+            : "dark"
+          : settings.appearance;
+      root.dataset.theme = resolvedTheme;
+    };
+
+    applyTheme();
+    media.addEventListener("change", applyTheme);
+    return () => media.removeEventListener("change", applyTheme);
+  }, [settings.appearance]);
+
+  useEffect(() => {
+    if (nativeRoute === null) {
+      return;
+    }
+
+    document.documentElement.dataset.window = "native-child";
+    document.documentElement.style.setProperty(
+      "--native-window-opacity",
+      String(nativeRoute.opacity),
+    );
+
+    return () => {
+      delete document.documentElement.dataset.window;
+      document.documentElement.style.removeProperty("--native-window-opacity");
+    };
+  }, [nativeRoute]);
+
+  useEffect(() => {
+    document.title = getWindowTitle(nativeRoute);
+  }, [nativeRoute]);
+
+  useEffect(() => {
+    if (nativeRoute === null) {
+      return;
+    }
+
+    let unlisten: (() => void) | undefined;
+    void subscribeNativeWindowRequests((route) => setNativeRoute(route)).then(
+      (nextUnlisten) => {
+        unlisten = nextUnlisten;
+      },
+    );
+
+    return () => {
+      unlisten?.();
+    };
+  }, [nativeRoute]);
 
   const catalog = catalogState.status === "ready" ? catalogState.catalog : null;
 
@@ -135,6 +266,34 @@ function App() {
     setSelection((current) => cycleEvidenceState(current, evidence));
   };
 
+  const handleGhostOpen = async (ghost: CatalogGhost) => {
+    if (await openGhostWindow(ghost, settings)) {
+      return;
+    }
+    setSelectedGhost(ghost);
+  };
+
+  const handleCursedItemOpen = async (item: CatalogCursedItem) => {
+    if (await openCursedItemWindow(item, settings)) {
+      return;
+    }
+    setSelectedCursedItem(item);
+  };
+
+  const handlePrestigeOpen = async () => {
+    if (await openPrestigeWindow()) {
+      return;
+    }
+    setIsPrestigeOpen(true);
+  };
+
+  const handleSettingsOpen = async () => {
+    if (await openSettingsWindow(settings)) {
+      return;
+    }
+    setIsSettingsOpen(true);
+  };
+
   if (isLoading) {
     return (
       <main className="app-shell app-shell--centered">
@@ -167,7 +326,7 @@ function App() {
       <main className="app-shell app-shell--centered">
         <section className="load-panel">
           <p className="eyebrow">Catalog unavailable</p>
-          <h1>Unable to load PhasmaHelper</h1>
+          <h1>Unable to load {APP_NAME}</h1>
           <p>{catalogState.message}</p>
           <button className="primary-action" type="button" onClick={reloadCatalog}>
             Retry
@@ -181,6 +340,18 @@ function App() {
     return null;
   }
 
+  if (nativeRoute !== null) {
+    return (
+      <NativeWindowPage
+        catalog={catalog}
+        route={nativeRoute}
+        settings={settings}
+        settingsStatus={settingsStatus}
+        onSettingsChange={dispatchSettings}
+      />
+    );
+  }
+
   return (
     <main className="app-shell">
       <DifficultyRail
@@ -190,7 +361,7 @@ function App() {
       <section className="workspace">
         <header className="app-header">
           <div>
-            <p className="eyebrow">PhasmaHelper</p>
+            <p className="eyebrow">{APP_NAME}</p>
             <h1>Evidence Board</h1>
           </div>
           <CatalogBadge state={catalogState} onRetry={reloadCatalog} />
@@ -206,14 +377,15 @@ function App() {
           />
           <SidePanels
             cursedItems={catalog.cursed_items}
-            onCursedItemOpen={setSelectedCursedItem}
-            onPrestigeOpen={() => setIsPrestigeOpen(true)}
+            onCursedItemOpen={(item) => void handleCursedItemOpen(item)}
+            onPrestigeOpen={() => void handlePrestigeOpen()}
+            onSettingsOpen={() => void handleSettingsOpen()}
           />
         </div>
 
         <GhostGrid
           catalog={catalog}
-          onGhostOpen={setSelectedGhost}
+          onGhostOpen={(ghost) => void handleGhostOpen(ghost)}
           possibleGhostSlugs={possibleGhostSlugs}
         />
 
@@ -223,7 +395,7 @@ function App() {
             {possibleGhosts.length}/{catalog.ghosts.length} possible
           </span>
           <span>Catalog {formatDateTime(catalog.updated_at)}</span>
-          <span>App {APP_VERSION}</span>
+          <span>{APP_NAME} {APP_VERSION}</span>
         </footer>
       </section>
 
@@ -231,6 +403,8 @@ function App() {
         <GhostDetailsDialog
           catalog={catalog}
           ghost={selectedGhost}
+          onPlainTextChange={(value) => dispatchSettings({ type: "setPlainText", value })}
+          plainText={settings.plain_text}
           onClose={() => setSelectedGhost(null)}
         />
       )}
@@ -244,6 +418,14 @@ function App() {
         <PrestigeCalculatorDialog
           catalog={catalog}
           onClose={() => setIsPrestigeOpen(false)}
+        />
+      )}
+      {isSettingsOpen && (
+        <SettingsDialog
+          settings={settings}
+          status={settingsStatus}
+          onChange={dispatchSettings}
+          onClose={() => setIsSettingsOpen(false)}
         />
       )}
     </main>
@@ -303,6 +485,96 @@ function CatalogBadge({
         Retry
       </button>
     </div>
+  );
+}
+
+function NativeWindowPage({
+  catalog,
+  route,
+  settings,
+  settingsStatus,
+  onSettingsChange,
+}: {
+  catalog: Catalog;
+  route: NativeWindowRoute;
+  settings: Settings;
+  settingsStatus: "loading" | "ready" | "error";
+  onSettingsChange: React.Dispatch<SettingsAction>;
+}) {
+  if (route.kind === "ghost") {
+    const ghost = catalog.ghosts.find((item) => item.slug === route.slug);
+    if (ghost === undefined) {
+      return <NativeNotFound title="Ghost not found" value={route.slug} />;
+    }
+
+    return (
+      <main className="native-window-page">
+        <GhostDetailsDialog
+          catalog={catalog}
+          ghost={ghost}
+          native
+          onPlainTextChange={(value) => onSettingsChange({ type: "setPlainText", value })}
+          plainText={settings.plain_text}
+          onClose={() => void closeCurrentNativeWindow()}
+        />
+      </main>
+    );
+  }
+
+  if (route.kind === "cursed-item") {
+    const item = catalog.cursed_items.find((entry) => entry.slug === route.slug);
+    if (item === undefined) {
+      return <NativeNotFound title="Cursed item not found" value={route.slug} />;
+    }
+
+    return (
+      <main className="native-window-page">
+        <CursedItemDetailsDialog
+          item={item}
+          native
+          onClose={() => void closeCurrentNativeWindow()}
+        />
+      </main>
+    );
+  }
+
+  if (route.kind === "prestige") {
+    return (
+      <main className="native-window-page">
+        <PrestigeCalculatorDialog
+          catalog={catalog}
+          native
+          onClose={() => void closeCurrentNativeWindow()}
+        />
+      </main>
+    );
+  }
+
+  return (
+    <main className="native-window-page">
+      <SettingsDialog
+        settings={settings}
+        status={settingsStatus}
+        native
+        onChange={onSettingsChange}
+        onClose={() => void closeCurrentNativeWindow()}
+      />
+    </main>
+  );
+}
+
+function NativeNotFound({ title, value }: { title: string; value: string }) {
+  return (
+    <main className="app-shell app-shell--centered native-window-page">
+      <section className="load-panel">
+        <p className="eyebrow">Native window</p>
+        <h1>{title}</h1>
+        <p>No catalog entry exists for "{value}".</p>
+        <button className="primary-action" type="button" onClick={() => void closeCurrentNativeWindow()}>
+          Close
+        </button>
+      </section>
+    </main>
   );
 }
 
@@ -375,10 +647,12 @@ function SidePanels({
   cursedItems,
   onCursedItemOpen,
   onPrestigeOpen,
+  onSettingsOpen,
 }: {
   cursedItems: CatalogCursedItem[];
   onCursedItemOpen: (item: CatalogCursedItem) => void;
   onPrestigeOpen: () => void;
+  onSettingsOpen: () => void;
 }) {
   return (
     <aside className="side-stack">
@@ -421,6 +695,10 @@ function SidePanels({
           </button>
           <button className="tool-button" type="button" onClick={onPrestigeOpen}>
             <span>Prestige Calculator</span>
+            <small>Open</small>
+          </button>
+          <button className="tool-button" type="button" onClick={onSettingsOpen}>
+            <span>Settings</span>
             <small>Open</small>
           </button>
         </div>
@@ -516,10 +794,12 @@ function GhostCard({
 
 function ModalFrame({
   children,
+  native = false,
   onClose,
   title,
 }: {
   children: React.ReactNode;
+  native?: boolean;
   onClose: () => void;
   title: string;
 }) {
@@ -533,20 +813,28 @@ function ModalFrame({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onClose]);
 
+  const dialog = (
+    <section
+      aria-label={title}
+      aria-modal={!native}
+      className={native ? "detail-dialog detail-dialog--native" : "detail-dialog"}
+      onMouseDown={(event) => event.stopPropagation()}
+      role="dialog"
+    >
+      <button className="dialog-close" type="button" onClick={onClose} aria-label="Close">
+        x
+      </button>
+      {children}
+    </section>
+  );
+
+  if (native) {
+    return dialog;
+  }
+
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
-      <section
-        aria-label={title}
-        aria-modal="true"
-        className="detail-dialog"
-        onMouseDown={(event) => event.stopPropagation()}
-        role="dialog"
-      >
-        <button className="dialog-close" type="button" onClick={onClose} aria-label="Close">
-          x
-        </button>
-        {children}
-      </section>
+      {dialog}
     </div>
   );
 }
@@ -584,14 +872,19 @@ function TextBlock({ children }: { children: string }) {
 function GhostDetailsDialog({
   catalog,
   ghost,
+  native = false,
+  onPlainTextChange,
+  plainText,
   onClose,
 }: {
   catalog: Catalog;
   ghost: CatalogGhost;
+  native?: boolean;
+  onPlainTextChange: (value: boolean) => void;
+  plainText: boolean;
   onClose: () => void;
 }) {
   const [activeTab, setActiveTab] = useState<GhostDetailTab>("behavior");
-  const [plainMode, setPlainMode] = useState(false);
   const evidenceTitles = useMemo(
     () =>
       new Map(
@@ -607,7 +900,7 @@ function GhostDetailsDialog({
   } satisfies Record<GhostDetailTab, string>;
 
   return (
-    <ModalFrame title={`${ghost.title} details`} onClose={onClose}>
+    <ModalFrame title={`${ghost.title} details`} native={native} onClose={onClose}>
       <header className="detail-header">
         <div>
           <p className="eyebrow">Ghost details</p>
@@ -615,15 +908,15 @@ function GhostDetailsDialog({
         </div>
         <label className="plain-toggle">
           <input
-            checked={plainMode}
-            onChange={(event) => setPlainMode(event.target.checked)}
+            checked={plainText}
+            onChange={(event) => onPlainTextChange(event.target.checked)}
             type="checkbox"
           />
           Plain view
         </label>
       </header>
 
-      {plainMode ? (
+      {plainText ? (
         <div className="plain-detail">
           <EvidenceChips evidenceTitles={evidenceTitles} evidences={ghost.evidences} />
           <h3>Behavior</h3>
@@ -661,15 +954,17 @@ function GhostDetailsDialog({
 
 function CursedItemDetailsDialog({
   item,
+  native = false,
   onClose,
 }: {
   item: CatalogCursedItem;
+  native?: boolean;
   onClose: () => void;
 }) {
   const imageUrl = getAssetUrl(item.image_asset);
 
   return (
-    <ModalFrame title={`${item.title} details`} onClose={onClose}>
+    <ModalFrame title={`${item.title} details`} native={native} onClose={onClose}>
       <div className="cursed-detail-layout">
         <div className="cursed-image-frame">
           {imageUrl !== undefined ? (
@@ -696,9 +991,11 @@ function CursedItemDetailsDialog({
 
 function PrestigeCalculatorDialog({
   catalog,
+  native = false,
   onClose,
 }: {
   catalog: Catalog;
+  native?: boolean;
   onClose: () => void;
 }) {
   const [playerLevel, setPlayerLevel] = useState("1");
@@ -724,7 +1021,7 @@ function PrestigeCalculatorDialog({
   };
 
   return (
-    <ModalFrame title="Prestige calculator" onClose={onClose}>
+    <ModalFrame title="Prestige calculator" native={native} onClose={onClose}>
       <header className="detail-header">
         <div>
           <p className="eyebrow">Tool</p>
@@ -760,6 +1057,122 @@ function PrestigeCalculatorDialog({
       <p className="prestige-result" aria-live="polite">
         You need {result.xpNeeded} xp to prestige, it's ~{result.games} games
       </p>
+    </ModalFrame>
+  );
+}
+
+function SettingsDialog({
+  settings,
+  status,
+  native = false,
+  onChange,
+  onClose,
+}: {
+  settings: Settings;
+  status: "loading" | "ready" | "error";
+  native?: boolean;
+  onChange: React.Dispatch<SettingsAction>;
+  onClose: () => void;
+}) {
+  return (
+    <ModalFrame title="Settings" native={native} onClose={onClose}>
+      <header className="detail-header">
+        <div>
+          <p className="eyebrow">Preferences</p>
+          <h2>Settings</h2>
+        </div>
+        <span className="settings-save-state" data-status={status}>
+          {status === "loading" ? "Loading" : status === "error" ? "Save failed" : "Saved"}
+        </span>
+      </header>
+
+      <div className="settings-layout">
+        <section className="settings-group" aria-label="Ghost details">
+          <div>
+            <h3>Ghost Details</h3>
+            <p>Use the compact single-page detail view by default.</p>
+          </div>
+          <label className="settings-switch">
+            <input
+              checked={settings.plain_text}
+              onChange={(event) =>
+                onChange({ type: "setPlainText", value: event.target.checked })
+              }
+              type="checkbox"
+            />
+            <span>Plain view</span>
+          </label>
+        </section>
+
+        <section className="settings-group" aria-label="Appearance">
+          <div>
+            <h3>Appearance</h3>
+            <p>Theme mode is applied immediately and saved for the next launch.</p>
+          </div>
+          <div className="segmented-control" role="radiogroup" aria-label="Theme mode">
+            {(["system", "dark", "light"] as const).map((appearance) => (
+              <label key={appearance}>
+                <input
+                  checked={settings.appearance === appearance}
+                  name="appearance"
+                  onChange={() => onChange({ type: "setAppearance", value: appearance })}
+                  type="radio"
+                />
+                <span>{appearance}</span>
+              </label>
+            ))}
+          </div>
+        </section>
+
+        <section className="settings-group" aria-label="Window opacity">
+          <div>
+            <h3>Child Window Opacity</h3>
+            <p>Stored for native detail windows; in-app dialogs keep full opacity.</p>
+          </div>
+          <label className="range-control">
+            <span>Ghost windows</span>
+            <input
+              max={1}
+              min={0.2}
+              onChange={(event) =>
+                onChange({
+                  type: "setGhostsWindowAlpha",
+                  value: Number(event.target.value),
+                })
+              }
+              step={0.05}
+              type="range"
+              value={settings.ghosts_window_alpha}
+            />
+            <output>{settings.ghosts_window_alpha.toFixed(2)}</output>
+          </label>
+          <label className="range-control">
+            <span>Cursed item windows</span>
+            <input
+              max={1}
+              min={0.2}
+              onChange={(event) =>
+                onChange({
+                  type: "setCursedItemsWindowAlpha",
+                  value: Number(event.target.value),
+                })
+              }
+              step={0.05}
+              type="range"
+              value={settings.cursed_items_window_alpha}
+            />
+            <output>{settings.cursed_items_window_alpha.toFixed(2)}</output>
+          </label>
+        </section>
+
+        <section className="settings-group settings-group--inactive" aria-label="Theme variant">
+          <div>
+            <h3>Theme Variant</h3>
+            <p>Color theme is migrated and preserved, but variants are not exposed yet.</p>
+          </div>
+          <span className="settings-pill">{settings.color_theme}</span>
+        </section>
+      </div>
     </ModalFrame>
   );
 }

@@ -29,7 +29,7 @@ export type CatalogClientOptions = {
   cache?: CatalogCache;
 };
 
-const defaultBaseUrl = import.meta.env.VITE_CATALOG_API_URL ?? "";
+const defaultBaseUrl = (import.meta.env.VITE_CATALOG_API_URL ?? "").trim();
 
 const joinUrl = (baseUrl: string, path: string) => {
   if (baseUrl.length === 0) {
@@ -61,6 +61,18 @@ const loadCachedCatalog = async (cache?: CatalogCache) => {
 };
 
 const loadBundledCatalog = () => validateCatalog(bundledCatalog);
+
+const saveCatalogToCache = async (cache: CatalogCache | undefined, catalog: Catalog) => {
+  if (cache === undefined) {
+    return;
+  }
+
+  try {
+    await cache.save(catalog);
+  } catch {
+    // A cache write failure should not hide a valid live catalog response.
+  }
+};
 
 const loadFallbackCatalog = async (
   cache: CatalogCache | undefined,
@@ -111,7 +123,7 @@ export const loadCatalog = async (
     }
 
     const catalog = validateCatalog(await response.json());
-    await options.cache?.save(catalog);
+    await saveCatalogToCache(options.cache, catalog);
     return { status: "ready", catalog, source: "server", stale: false };
   } catch (error) {
     if (error instanceof CatalogValidationError) {

@@ -115,6 +115,28 @@ describe("catalog client", () => {
     }
   });
 
+  it("keeps the live catalog when cache saving fails", async () => {
+    const cache: CatalogCache = {
+      async load() {
+        return null;
+      },
+      async save() {
+        throw new Error("disk full");
+      },
+    };
+
+    const result = await loadCatalog({
+      fetcher: vi.fn(async () => response(validCatalog)),
+      cache,
+    });
+
+    expect(result.status).toBe("ready");
+    if (result.status === "ready") {
+      expect(result.source).toBe("server");
+      expect(result.stale).toBe(false);
+    }
+  });
+
   it("does not fall back to bundled catalog for explicit uninitialized 404", async () => {
     const result = await loadCatalog({
       fetcher: vi.fn(async () =>

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="PhasmaHelper icon">
+  <circle
+    cx="308"
+    cy="178"
+    r="116"
+    fill="none"
+    stroke="#f8c24a"
+    stroke-width="84"
+    stroke-linecap="round"
+    stroke-dasharray="545 215"
+    transform="rotate(-26 308 178)"
+  />
+  <circle
+    cx="208"
+    cy="334"
+    r="116"
+    fill="none"
+    stroke="#34bfd4"
+    stroke-width="84"
+    stroke-linecap="round"
+    stroke-dasharray="545 215"
+    transform="rotate(154 208 334)"
+  />
+  <circle cx="286" cy="166" r="38" fill="#f8c24a" />
+  <circle cx="224" cy="314" r="41" fill="#34bfd4" />
+</svg>

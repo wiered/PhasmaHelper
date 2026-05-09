@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "phasmahelper_tauri",
+  "productName": "PhasmaHelper",
   "version": "0.1.0",
-  "identifier": "com.wrds.phasmahelper_tauri",
+  "identifier": "com.wrds.phasmahelper",
   "build": {
     "beforeDevCommand": "bun run dev",
     "devUrl": "http://localhost:1420",
@@ -12,9 +12,12 @@
   "app": {
     "windows": [
       {
-        "title": "phasmahelper_tauri",
-        "width": 800,
-        "height": 600
+        "label": "main",
+        "title": "PhasmaHelper",
+        "width": 1480,
+        "height": 920,
+        "minWidth": 1120,
+        "minHeight": 760
       }
     ],
     "security": {

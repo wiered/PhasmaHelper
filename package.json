@@ -1,7 +1,8 @@
 {
-  "name": "phasmahelper_tauri",
+  "name": "phasmahelper",
   "private": true,
   "version": "0.1.0",
+  "description": "Offline-first Phasmophobia evidence helper built with Tauri and React.",
   "type": "module",
   "scripts": {
     "dev": "vite",
